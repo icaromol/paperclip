@@ -1,8 +1,13 @@
 import { createDb } from "@paperclipai/db";
-import { isSettledLegacyRunWithoutExecution } from "../dist/services/settled-legacy-run-stop-proof.js";
-import { agentExecutionStopBlocker } from "../dist/services/agent-execution-stop.js";
+import { isSettledLegacyRunWithoutExecution } from "../src/services/settled-legacy-run-stop-proof.ts";
+import { agentExecutionStopBlocker } from "../src/services/agent-execution-stop.ts";
 
-const db = createDb(process.env.PAPERCLIP_TEST_DATABASE_URL!);
+// Diagnostic: run the stop proof over real settled runs and report what it certifies.
+// Usage: tsx scripts/validate-stop-proof.mjs  (with PAPERCLIP_TEST_DATABASE_URL set)
+// It imports the services from source: the package export maps point at .ts, so a
+// plain `node` run cannot resolve them and `dist/` may lag behind source.
+
+const db = createDb(process.env.PAPERCLIP_TEST_DATABASE_URL);
 
 const runs = await db.$client`
   select r.* from heartbeat_runs r
@@ -12,11 +17,11 @@ const runs = await db.$client`
 `;
 
 const agents = await db.$client`select id, name, status, lifecycle_state from agents`;
-const agentName = new Map(agents.map((a: any) => [a.id, `${a.name} [${a.status}/${a.lifecycle_state}]`]));
+const agentName = new Map(agents.map((a) => [a.id, `${a.name} [${a.status}/${a.lifecycle_state}]`]));
 
-const proven: string[] = [];
-const blocked: string[] = [];
-const per: Record<string, { proven: number; blocked: number; agents: Set<string> }> = {};
+const proven = [];
+const blocked = [];
+const per = {};
 
 for (const row of runs) {
   if (!row.result_json || typeof row.result_json !== "object") row.resultJson = null;
@@ -28,7 +33,7 @@ for (const row of runs) {
     controllerLeaseExpiresAt: row.controller_lease_expires_at, executionStage: row.execution_stage,
     errorCode: row.error_code,
   };
-  const ok = await isSettledLegacyRunWithoutExecution(db, shape as any, undefined);
+  const ok = await isSettledLegacyRunWithoutExecution(db, shape, undefined);
   const label = agentName.get(row.agent_id) ?? row.agent_id;
   const bucket = ok ? proven : blocked;
   bucket.push(`${row.id.slice(0, 8)} ${label}`);
